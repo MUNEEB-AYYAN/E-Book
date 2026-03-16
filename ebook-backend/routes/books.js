@@ -37,7 +37,7 @@ const bookUpload = upload.fields([
   { name: 'pdfFile', maxCount: 1 },
 ]);
 
-router.post('/', protect, authorize('admin'), bookUpload, validateBook, createBook);
+router.post('/', protect, authorize('admin'), bookUpload, createBook);
 router.put('/:id', validateObjectId(), protect, authorize('admin'), bookUpload, updateBook);
 router.delete('/:id', validateObjectId(), protect, authorize('admin'), deleteBook);
 

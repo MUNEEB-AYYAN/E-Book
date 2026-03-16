@@ -28,12 +28,12 @@ const bookSchema = new mongoose.Schema(
       type: Number,
       required: [true, 'Price is required'],
       min: [0, 'Price cannot be negative'],
-      set: (v) => parseFloat(v.toFixed(2)),
+      set: (v) => parseFloat(parseFloat(v || 0).toFixed(2)),
     },
     originalPrice: {
       type: Number,
       min: [0, 'Original price cannot be negative'],
-      set: (v) => (v ? parseFloat(v.toFixed(2)) : v),
+      set: (v) => (v !== undefined && v !== '' && v !== null ? parseFloat(parseFloat(v).toFixed(2)) : undefined),
     },
     coverImage: {
       url: { type: String, required: [true, 'Cover image URL is required'] },

@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const express = require('express');
+const path = require('path');
 const cors = require('cors');
 const helmet = require('helmet');
 const compression = require('compression');
@@ -110,6 +111,9 @@ app.get('/api/health', (req, res) => {
     version: '1.0.0',
   });
 });
+
+// ── Serve locally uploaded files (fallback when Cloudinary is not configured) ──
+app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // ─────────────────────────────────────────────────────────────────────────────
 //  ROUTES

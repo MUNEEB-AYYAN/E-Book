@@ -396,13 +396,13 @@ exports.getAdminStats = async (req, res, next) => {
     res.json({
       success: true,
       stats: {
-        users: { total: totalUsers, newThisMonth: newUsersThisMonth },
-        books: { total: totalBooks, published: publishedBooks },
-        orders: { total: totalOrders, completed: completedOrders },
-        revenue: { total: parseFloat(totalRevenue.toFixed(2)) },
-        popularBooks,
-        monthlyRevenue: monthlyRevenueAgg,
-        recentOrders,
+        users:  { total: totalUsers  || 0, newThisMonth: newUsersThisMonth || 0 },
+        books:  { total: totalBooks  || 0, published: publishedBooks || 0 },
+        orders: { total: totalOrders || 0, completed: completedOrders || 0 },
+        revenue: { total: parseFloat((totalRevenue || 0).toFixed(2)) },
+        popularBooks:   popularBooks   || [],
+        monthlyRevenue: monthlyRevenueAgg || [],
+        recentOrders:   recentOrders   || [],
       },
     });
   } catch (error) {

@@ -166,21 +166,37 @@ exports.getBookReader = async (req, res, next) => {
 // ─── POST /api/books (admin) ──────────────────────────────────────────────────
 exports.createBook = async (req, res, next) => {
   try {
+    // Debug: log incoming fields (remove after fixing)
+    console.log('📦 req.body:', req.body);
+    console.log('📁 req.files:', req.files ? Object.keys(req.files) : 'none');
+
     const bookData = { ...req.body, addedBy: req.user.id };
 
-    // Parse JSON fields if sent as strings
+    // Parse JSON fields if sent as strings (multipart/form-data sends everything as strings)
     if (typeof bookData.tags === 'string') {
       try { bookData.tags = JSON.parse(bookData.tags); } catch { bookData.tags = []; }
     }
-    if (bookData.price) bookData.price = parseFloat(bookData.price);
-    if (bookData.originalPrice) bookData.originalPrice = parseFloat(bookData.originalPrice);
+    // Always parse price (even "0" is valid)
+    if (bookData.price !== undefined) bookData.price = parseFloat(bookData.price) || 0;
+    if (bookData.originalPrice !== undefined && bookData.originalPrice !== '') {
+      bookData.originalPrice = parseFloat(bookData.originalPrice) || 0;
+    } else if (bookData.originalPrice === '') {
+      delete bookData.originalPrice;
+    }
+    // Convert string booleans from FormData
+    if (bookData.isFeatured !== undefined) bookData.isFeatured = bookData.isFeatured === 'true' || bookData.isFeatured === true;
+    if (bookData.isPublished !== undefined) bookData.isPublished = bookData.isPublished === 'true' || bookData.isPublished === true;
+    if (bookData.previewPages !== undefined) bookData.previewPages = parseInt(bookData.previewPages) || 0;
 
     // Handle file uploads
     if (req.files?.coverImage?.[0]) {
       const result = await uploadToCloudinary(req.files.coverImage[0].path, 'covers', 'image');
       bookData.coverImage = result;
-    } else if (!bookData['coverImage.url']) {
-      return res.status(400).json({ success: false, message: 'Cover image is required.' });
+    } else if (bookData.coverImageUrl) {
+      bookData.coverImage = { url: bookData.coverImageUrl, publicId: '' };
+      delete bookData.coverImageUrl;
+    } else if (!bookData.coverImage) {
+      return res.status(400).json({ success: false, message: 'Cover image required. Upload a file or send coverImageUrl.' });
     }
 
     if (req.files?.pdfFile?.[0]) {
@@ -214,8 +230,15 @@ exports.updateBook = async (req, res, next) => {
     if (typeof updates.tags === 'string') {
       try { updates.tags = JSON.parse(updates.tags); } catch { delete updates.tags; }
     }
-    if (updates.price) updates.price = parseFloat(updates.price);
-    if (updates.originalPrice) updates.originalPrice = parseFloat(updates.originalPrice);
+    if (updates.price !== undefined) updates.price = parseFloat(updates.price) || 0;
+    if (updates.originalPrice !== undefined && updates.originalPrice !== '') {
+      updates.originalPrice = parseFloat(updates.originalPrice) || 0;
+    } else if (updates.originalPrice === '') {
+      delete updates.originalPrice;
+    }
+    if (updates.isFeatured !== undefined) updates.isFeatured = updates.isFeatured === 'true' || updates.isFeatured === true;
+    if (updates.isPublished !== undefined) updates.isPublished = updates.isPublished === 'true' || updates.isPublished === true;
+    if (updates.previewPages !== undefined) updates.previewPages = parseInt(updates.previewPages) || 0;
 
     // Replace cover image
     if (req.files?.coverImage?.[0]) {
