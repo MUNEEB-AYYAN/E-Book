@@ -106,7 +106,7 @@ export default function CartPage() {
               className="btn-gold w-full justify-center py-3 text-base">
               {checkingOut
                 ? <><div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />Redirecting…</>
-                : '💳 Checkout with Stripe'
+                : '💳 Checkout '
               }
             </button>
             <p className="text-xs text-ink-400 text-center mt-3">Secure payment via Stripe</p>
