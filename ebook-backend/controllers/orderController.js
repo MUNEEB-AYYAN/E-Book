@@ -34,7 +34,7 @@ exports.createCheckoutSession = async (req, res, next) => {
     // Build line items for Stripe
     const lineItems = validItems.map((item) => ({
       price_data: {
-        currency: 'usd',
+        currency: 'inr',
         product_data: {
           name: item.book.title,
           description: `by ${item.book.author}`,
