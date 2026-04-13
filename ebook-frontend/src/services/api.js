@@ -65,15 +65,21 @@ export const cartAPI = {
 }
 
 // ─── Orders ──────────────────────────────────────────────────────────────────
-export const ordersAPI = {
-  checkout:   ()            => api.post('/orders/checkout'),
-  confirm:    (sessionId)   => api.post('/orders/confirm', { sessionId }),
-  getMy:      (params)      => api.get('/orders/my', { params }),
-  getById:    (id)          => api.get(`/orders/${id}`),
-  getAll:     (params)      => api.get('/orders', { params }),
-  refund:     (id, reason)  => api.put(`/orders/${id}/refund`, { reason }),
-}
+// ── Replace the ordersAPI block in src/services/api.js with this ──────────────
 
+export const ordersAPI = {
+  // Creates Razorpay order on backend, returns order_id + key_id
+  checkout: () => api.post('/orders/checkout'),
+
+  // Verifies Razorpay signature after payment success
+  // payload: { razorpay_order_id, razorpay_payment_id, razorpay_signature }
+  confirm: (payload) => api.post('/orders/confirm', payload),
+
+  getMy:   (params)      => api.get('/orders/my', { params }),
+  getById: (id)          => api.get(`/orders/${id}`),
+  getAll:  (params)      => api.get('/orders', { params }),
+  refund:  (id, reason)  => api.put(`/orders/${id}/refund`, { reason }),
+}
 // ─── Users ───────────────────────────────────────────────────────────────────
 export const usersAPI = {
   getLibrary:          ()           => api.get('/users/library'),

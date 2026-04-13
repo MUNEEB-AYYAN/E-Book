@@ -1,67 +1,154 @@
 import { useEffect, useState } from 'react'
-import { Link, useSearchParams, useNavigate } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ordersAPI, usersAPI } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { useCart } from '../../context/CartContext'
 import { useWishlist } from '../../context/WishlistContext'
 import { BookCard, SkeletonCard } from '../../components/books/BookCard'
-import StarRating from '../../components/common/StarRating'
 import Pagination from '../../components/common/Pagination'
 import { formatPrice, formatDate, getErrorMessage } from '../../utils/helpers'
 import { useScrollTop } from '../../hooks'
 import toast from 'react-hot-toast'
 
 // ─── Order Success ────────────────────────────────────────────────────────────
-export function OrderSuccessPage() {
+
+export default function OrderSuccessPage() {
   useScrollTop()
   const [searchParams] = useSearchParams()
   const { refetch: refetchCart } = useCart()
-  const [order, setOrder]   = useState(null)
+
+  const [orders, setOrders]   = useState([])
   const [loading, setLoading] = useState(true)
-  const sessionId = searchParams.get('session_id')
+  const [error, setError]     = useState(false)
 
-  useEffect(() => {
-    if (!sessionId) return
-    ordersAPI.confirm(sessionId)
-      .then(res => { setOrder(res.data.order); refetchCart() })
-      .catch(() => {})
-      .finally(() => setLoading(false))
-  }, [sessionId])
+  // Razorpay gives payment_id in URL; we fetch latest order to show details
+  const paymentId = searchParams.get('payment_id')
 
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="w-10 h-10 border-2 border-ink-500 border-t-transparent rounded-full animate-spin" />
-    </div>
-  )
+  useEffect(function() {
+    ordersAPI.getMy({ limit: 1, page: 1 })
+      .then(function(res) {
+        setOrders(res.data.orders || [])
+        refetchCart()
+      })
+      .catch(function() {
+        setError(true)
+      })
+      .finally(function() {
+        setLoading(false)
+      })
+  }, [])
+
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center">
+        <div className="text-center">
+          <div
+            className="w-10 h-10 rounded-full animate-spin mx-auto mb-3"
+            style={{ border: '2px solid #e4e4f7', borderTopColor: '#6464c5' }}
+          />
+          <p className="text-ink-400 text-sm font-body">Loading your order…</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen flex items-center justify-center px-4">
+        <div className="text-center max-w-sm">
+          <div className="text-5xl mb-4">⚠️</div>
+          <h1 className="font-display font-bold text-2xl text-ink-900 mb-2">Something went wrong</h1>
+          <p className="text-ink-400 text-sm mb-6">
+            Your payment may have been received. Check your library or orders page.
+          </p>
+          <div className="flex gap-3 justify-center">
+            <Link to="/library" className="btn-primary px-6 py-2.5">My Library</Link>
+            <Link to="/orders"  className="btn-secondary px-6 py-2.5">My Orders</Link>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const order = orders[0] || null
 
   return (
-    <div className="page-enter min-h-screen flex items-center justify-center px-4 py-16">
-      <div className="max-w-md w-full text-center">
+    <div className="page-enter min-h-screen flex items-center justify-center px-4 py-16 bg-parchment">
+      <div className="w-full max-w-md text-center">
+
+        {/* Animated success icon */}
         <div className="w-20 h-20 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-6">
           <span className="text-4xl">✅</span>
         </div>
-        <h1 className="font-display font-bold text-3xl text-ink-900 mb-2">Payment Successful!</h1>
-        <p className="text-ink-400 mb-2">Your order has been confirmed.</p>
-        {order && <p className="text-xs text-ink-300 mb-8 font-mono">Order: {order.orderNumber}</p>}
 
-        {order?.books && (
-          <div className="bg-white rounded-xl border border-ink-100 p-4 text-left mb-8 space-y-2">
-            {order.books.map(book => (
-              <div key={book.book} className="flex justify-between text-sm">
-                <span className="text-ink-700 truncate">{book.title}</span>
-                <span className="font-medium text-ink-900 shrink-0 ml-4">{formatPrice(book.price)}</span>
-              </div>
-            ))}
-            <div className="border-t border-ink-100 pt-2 flex justify-between font-bold">
-              <span>Total</span>
-              <span>{formatPrice(order.totalAmount)}</span>
+        <h1 className="font-display font-bold text-3xl text-ink-900 mb-2">Payment Successful!</h1>
+        <p className="text-ink-400 font-body mb-1">Your order has been confirmed.</p>
+
+        {/* Payment ID */}
+        {paymentId && (
+          <p className="text-xs text-ink-300 font-mono mb-2 break-all">
+            Payment ID: {paymentId}
+          </p>
+        )}
+
+        {/* Order number */}
+        {order && order.orderNumber && (
+          <p className="text-xs text-ink-300 font-mono mb-6">
+            Order # {order.orderNumber}
+          </p>
+        )}
+
+        {/* Razorpay badge */}
+        <div className="inline-flex items-center gap-1.5 px-3 py-1 bg-blue-50 border border-blue-100 rounded-full mb-6">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" fill="#3395FF" />
+          </svg>
+          <span className="text-xs text-blue-600 font-medium">Secured by Razorpay</span>
+        </div>
+
+        {/* Books purchased */}
+        {order && order.books && order.books.length > 0 && (
+          <div className="bg-white rounded-xl border border-ink-100 shadow-sm p-4 text-left mb-6">
+            <p className="text-xs font-semibold text-ink-500 uppercase tracking-wide mb-3">
+              Books Added to Your Library
+            </p>
+            <div className="space-y-3">
+              {order.books.map(function(book, i) {
+                return (
+                  <div key={i} className="flex items-center gap-3">
+                    {book.coverImage && (
+                      <img
+                        src={book.coverImage}
+                        alt={book.title}
+                        className="w-8 h-11 object-cover rounded shadow-sm shrink-0"
+                      />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-ink-800 truncate">{book.title}</p>
+                      <p className="text-xs text-ink-400">{book.author}</p>
+                    </div>
+                    <span className="text-sm font-bold text-ink-900 shrink-0">
+                      {formatPrice(book.price)}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="border-t border-ink-100 pt-3 mt-3 flex justify-between font-bold">
+              <span className="text-ink-700 text-sm">Total Paid</span>
+              <span className="text-ink-900">{order ? formatPrice(order.totalAmount) : '—'}</span>
             </div>
           </div>
         )}
 
+        {/* Action buttons */}
         <div className="flex gap-3">
-          <Link to="/library" className="btn-gold flex-1 justify-center py-3">📖 Go to Library</Link>
-          <Link to="/books" className="btn-secondary flex-1 justify-center py-3">Browse More</Link>
+          <Link to="/library" className="btn-gold flex-1 justify-center py-3">
+            📖 Go to Library
+          </Link>
+          <Link to="/books" className="btn-secondary flex-1 justify-center py-3">
+            Browse More
+          </Link>
         </div>
       </div>
     </div>

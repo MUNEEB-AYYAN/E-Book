@@ -1,20 +1,33 @@
-const Order = require('../models/Order');
-const Book = require('../models/Book');
-const Cart = require('../models/Cart');
-const User = require('../models/User');
+const Order  = require('../models/Order');
+const Book   = require('../models/Book');
+const Cart   = require('../models/Cart');
+const User   = require('../models/User');
+const crypto = require('crypto');
 const { sendOrderConfirmation } = require('../services/emailService');
 
-const getStripe = () => {
-  if (!process.env.STRIPE_SECRET_KEY) {
-    throw new Error('STRIPE_SECRET_KEY is not configured.');
+// ─────────────────────────────────────────────────────────────────────────────
+//  RAZORPAY PAYMENT INTEGRATION
+//  .env required:
+//    RAZORPAY_KEY_ID=rzp_test_xxxxxxxxxxxxxx
+//    RAZORPAY_KEY_SECRET=xxxxxxxxxxxxxx
+// ─────────────────────────────────────────────────────────────────────────────
+
+const getRazorpay = () => {
+  if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+    throw new Error('Razorpay keys not configured. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to .env');
   }
-  return require('stripe')(process.env.STRIPE_SECRET_KEY);
+  const Razorpay = require('razorpay');
+  return new Razorpay({
+    key_id:     process.env.RAZORPAY_KEY_ID,
+    key_secret: process.env.RAZORPAY_KEY_SECRET,
+  });
 };
 
-// ─── POST /api/orders/checkout (create Stripe session) ───────────────────────
+// ─── POST /api/orders/checkout ────────────────────────────────────────────────
+// Creates a Razorpay order and returns order_id + key_id to frontend
 exports.createCheckoutSession = async (req, res, next) => {
   try {
-    const stripe = getStripe();
+    const razorpay = getRazorpay();
 
     const cart = await Cart.findOne({ user: req.user.id }).populate({
       path: 'items.book',
@@ -25,178 +38,168 @@ exports.createCheckoutSession = async (req, res, next) => {
       return res.status(400).json({ success: false, message: 'Your cart is empty.' });
     }
 
-    // Validate all books are still available
-    const validItems = cart.items.filter((item) => item.book && item.book.isPublished);
+    const validItems = cart.items.filter(item => item.book && item.book.isPublished);
     if (validItems.length === 0) {
       return res.status(400).json({ success: false, message: 'No valid books in cart.' });
     }
 
-    // Build line items for Stripe
-    const lineItems = validItems.map((item) => ({
-      price_data: {
-        currency: 'inr',
-        product_data: {
-          name: item.book.title,
-          description: `by ${item.book.author}`,
-          images: item.book.coverImage?.url ? [item.book.coverImage.url] : [],
-        },
-        unit_amount: Math.round(item.book.price * 100), // cents
-      },
-      quantity: 1,
-    }));
+    const totalRupees = validItems.reduce((sum, item) => sum + (item.book.price || 0), 0);
+    const totalPaise  = Math.round(totalRupees * 100); // Razorpay uses paise (1 INR = 100 paise)
 
-    const bookIds = validItems.map((item) => item.book._id.toString()).join(',');
-
-    const session = await stripe.checkout.sessions.create({
-      payment_method_types: ['card'],
-      line_items: lineItems,
-      mode: 'payment',
-      success_url: `${process.env.CLIENT_URL}/orders/success?session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${process.env.CLIENT_URL}/cart?cancelled=true`,
-      customer_email: req.user.email,
-      metadata: {
-        userId: req.user.id,
-        bookIds,
-      },
-      payment_intent_data: {
-        metadata: { userId: req.user.id },
+    // Create Razorpay order
+    const razorpayOrder = await razorpay.orders.create({
+      amount:   totalPaise,
+      currency: 'INR',
+      receipt:  `order_${Date.now()}`,
+      notes: {
+        userId:  req.user.id.toString(),
+        bookIds: validItems.map(i => i.book._id.toString()).join(','),
       },
     });
 
-    res.json({ success: true, sessionId: session.id, url: session.url });
+    res.json({
+      success:        true,
+      razorpayOrderId: razorpayOrder.id,
+      amount:          razorpayOrder.amount,          // in paise
+      currency:        razorpayOrder.currency,
+      keyId:           process.env.RAZORPAY_KEY_ID,  // sent to frontend for checkout
+      items: validItems.map(i => ({
+        id:    i.book._id,
+        title: i.book.title,
+        price: i.book.price,
+        cover: i.book.coverImage?.url || '',
+      })),
+      totalRupees: parseFloat(totalRupees.toFixed(2)),
+      user: {
+        name:  req.user.name,
+        email: req.user.email,
+      },
+    });
   } catch (error) {
     next(error);
   }
 };
 
-// ─── POST /api/orders/confirm (after redirect back from Stripe) ────────────────
+// ─── POST /api/orders/confirm ─────────────────────────────────────────────────
+// Called after Razorpay payment success — verifies signature and creates order
 exports.confirmOrder = async (req, res, next) => {
   try {
-    const { sessionId } = req.body;
-    if (!sessionId) {
-      return res.status(400).json({ success: false, message: 'Session ID is required.' });
+    const {
+      razorpay_order_id,
+      razorpay_payment_id,
+      razorpay_signature,
+    } = req.body;
+
+    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+      return res.status(400).json({ success: false, message: 'Payment details missing.' });
     }
 
-    const stripe = getStripe();
-    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    // ── Verify signature ──────────────────────────────────────────────────────
+    const expectedSignature = crypto
+      .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+      .digest('hex');
 
-    if (session.payment_status !== 'paid') {
-      return res.status(400).json({ success: false, message: 'Payment has not been completed.' });
+    if (expectedSignature !== razorpay_signature) {
+      return res.status(400).json({ success: false, message: 'Payment verification failed. Invalid signature.' });
     }
 
-    // Idempotency check — don't create duplicate orders
-    const existingOrder = await Order.findOne({ stripeSessionId: sessionId });
-    if (existingOrder) {
-      return res.json({ success: true, order: existingOrder, alreadyProcessed: true });
+    // ── Idempotency — prevent duplicate orders ────────────────────────────────
+    const existing = await Order.findOne({ stripeSessionId: razorpay_order_id });
+    if (existing) {
+      return res.json({ success: true, order: existing, alreadyProcessed: true });
     }
 
-    // Fetch the books
-    const bookIds = session.metadata.bookIds.split(',');
-    const books = await Book.find({ _id: { $in: bookIds } }).select('title author coverImage price');
+    // ── Fetch order details from Razorpay to get metadata ────────────────────
+    const razorpay     = getRazorpay();
+    const razorpayOrder = await razorpay.orders.fetch(razorpay_order_id);
+
+    const userId  = razorpayOrder.notes?.userId;
+    const bookIds = razorpayOrder.notes?.bookIds?.split(',') || [];
+
+    if (!userId || bookIds.length === 0) {
+      return res.status(400).json({ success: false, message: 'Order metadata missing.' });
+    }
+
+    // ── Fetch books ───────────────────────────────────────────────────────────
+    const books = await Book.find({ _id: { $in: bookIds } })
+      .select('title author coverImage price');
 
     if (books.length === 0) {
       return res.status(400).json({ success: false, message: 'Could not find purchased books.' });
     }
 
-    // Create the order record
+    // ── Create order record ───────────────────────────────────────────────────
     const order = await Order.create({
-      user: session.metadata.userId,
-      books: books.map((b) => ({
-        book: b._id,
-        title: b.title,
-        author: b.author,
+      user:  userId,
+      books: books.map(b => ({
+        book:       b._id,
+        title:      b.title,
+        author:     b.author,
         coverImage: b.coverImage?.url || '',
-        price: b.price,
+        price:      b.price,
       })),
-      totalAmount: session.amount_total / 100,
-      paymentStatus: 'completed',
-      paymentMethod: 'stripe',
-      stripeSessionId: sessionId,
-      stripePaymentIntentId: session.payment_intent || '',
-      receiptUrl: session.invoice || '',
+      totalAmount:           razorpayOrder.amount / 100, // convert paise to rupees
+      paymentStatus:         'completed',
+      paymentMethod:         'razorpay',
+      stripeSessionId:       razorpay_order_id,          // reusing field for order id
+      stripePaymentIntentId: razorpay_payment_id,        // reusing field for payment id
     });
 
-    // Grant book access to user (atomic, no duplicates)
-    await User.findByIdAndUpdate(session.metadata.userId, {
+    // ── Grant book access ─────────────────────────────────────────────────────
+    await User.findByIdAndUpdate(userId, {
       $addToSet: { purchasedBooks: { $each: bookIds } },
     });
 
-    // Increment sales counter on each book
+    // ── Increment sales ───────────────────────────────────────────────────────
     await Book.updateMany({ _id: { $in: bookIds } }, { $inc: { totalSales: 1 } });
 
-    // Clear the user's cart
-    await Cart.findOneAndUpdate({ user: session.metadata.userId }, { items: [] });
+    // ── Clear cart ────────────────────────────────────────────────────────────
+    await Cart.findOneAndUpdate({ user: userId }, { items: [] });
 
-    // Send confirmation email (non-blocking)
-    const user = await User.findById(session.metadata.userId).select('name email');
-    if (user) {
-      sendOrderConfirmation({ user, order }).catch(() => {});
-    }
+    // ── Send confirmation email (non-blocking) ────────────────────────────────
+    const user = await User.findById(userId).select('name email');
+    if (user) sendOrderConfirmation({ user, order }).catch(() => {});
 
-    res.json({ success: true, message: 'Order confirmed!', order });
+    res.json({ success: true, message: 'Payment verified! Order confirmed.', order });
   } catch (error) {
     next(error);
   }
 };
 
-// ─── POST /api/orders/webhook (Stripe webhook — raw body required) ─────────────
+// ─── POST /api/orders/webhook — Razorpay webhook (optional) ──────────────────
 exports.stripeWebhook = async (req, res, next) => {
   try {
-    const stripe = getStripe();
-    const sig = req.headers['stripe-signature'];
-    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+    const secret    = process.env.RAZORPAY_WEBHOOK_SECRET;
+    const signature = req.headers['x-razorpay-signature'];
 
-    if (!webhookSecret) {
-      return res.status(400).json({ success: false, message: 'Webhook secret not configured.' });
-    }
+    if (secret && signature) {
+      const expectedSig = crypto
+        .createHmac('sha256', secret)
+        .update(JSON.stringify(req.body))
+        .digest('hex');
 
-    let event;
-    try {
-      event = stripe.webhooks.constructEvent(req.rawBody || req.body, sig, webhookSecret);
-    } catch (err) {
-      return res.status(400).json({ success: false, message: `Webhook signature verification failed: ${err.message}` });
-    }
-
-    switch (event.type) {
-      case 'checkout.session.completed': {
-        const session = event.data.object;
-        // Idempotent — same logic as confirmOrder but triggered by webhook
-        const exists = await Order.findOne({ stripeSessionId: session.id });
-        if (!exists && session.payment_status === 'paid') {
-          const bookIds = session.metadata?.bookIds?.split(',') || [];
-          const books = await Book.find({ _id: { $in: bookIds } }).select('title author coverImage price');
-          await Order.create({
-            user: session.metadata.userId,
-            books: books.map((b) => ({ book: b._id, title: b.title, author: b.author, coverImage: b.coverImage?.url || '', price: b.price })),
-            totalAmount: session.amount_total / 100,
-            paymentStatus: 'completed',
-            paymentMethod: 'stripe',
-            stripeSessionId: session.id,
-            stripePaymentIntentId: session.payment_intent || '',
-          });
-          await User.findByIdAndUpdate(session.metadata.userId, {
-            $addToSet: { purchasedBooks: { $each: bookIds } },
-          });
-          await Book.updateMany({ _id: { $in: bookIds } }, { $inc: { totalSales: 1 } });
-          await Cart.findOneAndUpdate({ user: session.metadata.userId }, { items: [] });
-        }
-        break;
+      if (expectedSig !== signature) {
+        return res.status(400).json({ success: false, message: 'Invalid webhook signature.' });
       }
-
-      case 'payment_intent.payment_failed': {
-        const paymentIntent = event.data.object;
-        await Order.findOneAndUpdate(
-          { stripePaymentIntentId: paymentIntent.id },
-          { paymentStatus: 'failed' }
-        );
-        break;
-      }
-
-      default:
-        console.log(`Unhandled Stripe event: ${event.type}`);
     }
 
-    res.json({ received: true });
+    const event = req.body;
+
+    if (event.event === 'payment.captured') {
+      const payment     = event.payload.payment.entity;
+      const orderId     = payment.order_id;
+      const paymentId   = payment.id;
+      const signature   = ''; // webhook doesn't provide signature separately
+
+      // Mark order as completed if pending
+      await Order.findOneAndUpdate(
+        { stripeSessionId: orderId, paymentStatus: 'pending' },
+        { paymentStatus: 'completed', stripePaymentIntentId: paymentId }
+      );
+    }
+
+    res.json({ success: true });
   } catch (error) {
     next(error);
   }
@@ -205,15 +208,12 @@ exports.stripeWebhook = async (req, res, next) => {
 // ─── GET /api/orders/my ───────────────────────────────────────────────────────
 exports.getMyOrders = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const page  = Math.max(1, parseInt(req.query.page)  || 1);
     const limit = Math.min(50, parseInt(req.query.limit) || 10);
-    const skip = (page - 1) * limit;
+    const skip  = (page - 1) * limit;
 
     const [orders, total] = await Promise.all([
-      Order.find({ user: req.user.id })
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit),
+      Order.find({ user: req.user.id }).sort({ createdAt: -1 }).skip(skip).limit(limit),
       Order.countDocuments({ user: req.user.id }),
     ]);
 
@@ -234,24 +234,21 @@ exports.getOrder = async (req, res, next) => {
     if (!order) {
       return res.status(404).json({ success: false, message: 'Order not found.' });
     }
-
-    // Users can only see their own orders; admins can see all
     if (order.user.toString() !== req.user.id && req.user.role !== 'admin') {
       return res.status(403).json({ success: false, message: 'Not authorized.' });
     }
-
     res.json({ success: true, order });
   } catch (error) {
     next(error);
   }
 };
 
-// ─── GET /api/orders (admin) ──────────────────────────────────────────────────
+// ─── GET /api/orders — admin ──────────────────────────────────────────────────
 exports.getAllOrders = async (req, res, next) => {
   try {
-    const page = Math.max(1, parseInt(req.query.page) || 1);
+    const page  = Math.max(1, parseInt(req.query.page)  || 1);
     const limit = Math.min(100, parseInt(req.query.limit) || 20);
-    const skip = (page - 1) * limit;
+    const skip  = (page - 1) * limit;
 
     const filter = {};
     if (req.query.status) filter.paymentStatus = req.query.status;
@@ -276,36 +273,38 @@ exports.getAllOrders = async (req, res, next) => {
   }
 };
 
-// ─── PUT /api/orders/:id/refund (admin) ───────────────────────────────────────
+// ─── PUT /api/orders/:id/refund — admin ──────────────────────────────────────
 exports.refundOrder = async (req, res, next) => {
   try {
     const order = await Order.findById(req.params.id);
     if (!order) {
       return res.status(404).json({ success: false, message: 'Order not found.' });
     }
-
     if (order.paymentStatus !== 'completed') {
       return res.status(400).json({ success: false, message: 'Only completed orders can be refunded.' });
     }
 
-    const stripe = getStripe();
-
-    // Issue Stripe refund
-    if (order.stripePaymentIntentId) {
-      await stripe.refunds.create({ payment_intent: order.stripePaymentIntentId });
+    // Issue Razorpay refund
+    if (order.stripePaymentIntentId && order.stripePaymentIntentId.startsWith('pay_')) {
+      try {
+        const razorpay = getRazorpay();
+        await razorpay.payments.refund(order.stripePaymentIntentId, {
+          amount: Math.round(order.totalAmount * 100), // paise
+          notes:  { reason: req.body.reason || 'Admin initiated refund' },
+        });
+      } catch (refundErr) {
+        console.error('Razorpay refund error:', refundErr.message);
+      }
     }
 
-    // Update order status
     order.paymentStatus = 'refunded';
-    order.refundedAt = new Date();
-    order.refundReason = req.body.reason || 'Admin initiated refund';
+    order.refundedAt    = new Date();
+    order.refundReason  = req.body.reason || 'Admin initiated refund';
     await order.save();
 
-    // Revoke access to books
-    const bookIds = order.books.map((b) => b.book);
-    await User.findByIdAndUpdate(order.user, {
-      $pullAll: { purchasedBooks: bookIds },
-    });
+    // Revoke book access
+    const bookIds = order.books.map(b => b.book);
+    await User.findByIdAndUpdate(order.user, { $pullAll: { purchasedBooks: bookIds } });
 
     res.json({ success: true, message: 'Order refunded successfully.', order });
   } catch (error) {

@@ -18,7 +18,7 @@ const DashboardPage    = lazy(() => import('./pages/user/UserPages').then(m => (
 const LibraryPage      = lazy(() => import('./pages/user/UserPages').then(m => ({ default: m.LibraryPage })))
 const WishlistPage     = lazy(() => import('./pages/user/UserPages').then(m => ({ default: m.WishlistPage })))
 const OrdersPage       = lazy(() => import('./pages/user/UserPages').then(m => ({ default: m.OrdersPage })))
-const OrderSuccessPage = lazy(() => import('./pages/user/UserPages').then(m => ({ default: m.OrderSuccessPage })))
+const OrderSuccessPage = lazy(() => import('./pages/user/UserPages').then(m => ({ default: m.default })))
 const ProfilePage      = lazy(() => import('./pages/user/UserPages').then(m => ({ default: m.ProfilePage })))
 
 // Admin pages
