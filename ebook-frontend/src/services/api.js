@@ -67,18 +67,30 @@ export const cartAPI = {
 // ─── Orders ──────────────────────────────────────────────────────────────────
 // ── Replace the ordersAPI block in src/services/api.js with this ──────────────
 
+// ─────────────────────────────────────────────────────────────────────────────
+// In your src/services/api.js, find the ordersAPI block and REPLACE it with this
+// ─────────────────────────────────────────────────────────────────────────────
+
 export const ordersAPI = {
-  // Creates Razorpay order on backend, returns order_id + key_id
+  // Creates Razorpay order on backend
+  // Returns: { razorpayOrderId, amount, currency, keyId, items, user }
   checkout: () => api.post('/orders/checkout'),
 
-  // Verifies Razorpay signature after payment success
-  // payload: { razorpay_order_id, razorpay_payment_id, razorpay_signature }
+  // Verifies Razorpay payment signature after popup success
+  // payload must have: { razorpay_order_id, razorpay_payment_id, razorpay_signature }
   confirm: (payload) => api.post('/orders/confirm', payload),
 
-  getMy:   (params)      => api.get('/orders/my', { params }),
-  getById: (id)          => api.get(`/orders/${id}`),
-  getAll:  (params)      => api.get('/orders', { params }),
-  refund:  (id, reason)  => api.put(`/orders/${id}/refund`, { reason }),
+  // Get current user's orders
+  getMy: (params) => api.get('/orders/my', { params }),
+
+  // Get single order by ID
+  getById: (id) => api.get('/orders/' + id),
+
+  // Get all orders - admin only
+  getAll: (params) => api.get('/orders', { params }),
+
+  // Refund an order - admin only
+  refund: (id, reason) => api.put('/orders/' + id + '/refund', { reason }),
 }
 // ─── Users ───────────────────────────────────────────────────────────────────
 export const usersAPI = {

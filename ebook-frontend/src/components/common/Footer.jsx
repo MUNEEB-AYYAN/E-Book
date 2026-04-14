@@ -54,7 +54,7 @@ export default function Footer() {
         </div>
 
         <div className="border-t border-ink-800 mt-10 pt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
-          <p className="text-ink-400 text-xs">© {new Date().getFullYear()} E-Book Store. All rights reserved.</p>
+          <p className="text-ink-400 text-xs"> {new Date().getFullYear()} E-Book Store.Created by Md Muneebuddin &  Abdul Basit.</p>
           <p className="text-ink-500 text-xs">Built with ❤️ using MERN Stack</p>
         </div>
       </div>
